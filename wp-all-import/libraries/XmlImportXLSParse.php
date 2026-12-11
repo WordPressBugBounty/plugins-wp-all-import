@@ -6,6 +6,9 @@ use Soflyy\WpAllImport\Vendor\PhpOffice\PhpSpreadsheet\Reader\IReader;
 
 class PMXI_XLSParser{
 
+	// No import accepts Ods, Slk or Gnumeric files, so a renamed one must not reach those readers.
+	private const READERS = array( 'Xlsx', 'Xls', 'Xml', 'Html', 'Csv' );
+
 	public $csv_path;
 
 	public $_filename;
@@ -70,7 +73,7 @@ class PMXI_XLSParser{
 				$objSpreadsheet = $this->load_excel_alternative_method($this->_filename);
 			} else {
 				// Use standard PhpSpreadsheet loading
-				$objSpreadsheet = IOFactory::load($this->_filename);
+				$objSpreadsheet = IOFactory::load($this->_filename, 0, self::READERS);
 			}
 		} catch (Exception $e) {
 			// If standard method failed and we haven't tried alternative yet, try it automatically
@@ -149,7 +152,9 @@ class PMXI_XLSParser{
 		}
 
 		// Try to extract and process the Excel file manually
-		$temp_dir = sys_get_temp_dir() . '/wp_all_import_excel_' . uniqid();
+		$base = $this->private_temp_dir();
+		$this->remove_stale_temp_dirs($base);
+		$temp_dir = $base . 'wp_all_import_excel_' . wp_generate_password(20, false);
 
 		try {
 			// Create temporary directory
@@ -163,7 +168,7 @@ class PMXI_XLSParser{
 				throw new Exception(esc_html("Could not open Excel file as ZIP"));
 			}
 
-			$zip->extractTo($temp_dir);
+			$zip->extractTo($temp_dir, array('xl/worksheets/sheet1.xml', 'xl/sharedStrings.xml'));
 			$zip->close();
 
 			// Read the worksheet data directly from XML
@@ -207,6 +212,48 @@ class PMXI_XLSParser{
 	}
 
 	/**
+	 * Swaps a temp folder inside the site for WP All Import's guarded one.
+	 *
+	 * @param string|null $temp Candidate folder, sys_get_temp_dir() by default
+	 * @return string With a trailing slash
+	 */
+	protected function private_temp_dir($temp = null) {
+		$temp = trailingslashit(null === $temp ? sys_get_temp_dir() : $temp);
+		$real = realpath($temp);
+		if (false === $real) {
+			return $temp;
+		}
+		$real = trailingslashit(wp_normalize_path($real));
+		foreach (array(ABSPATH, WP_CONTENT_DIR) as $root) {
+			$root = realpath($root);
+			if ($root && 0 === strpos($real, trailingslashit(wp_normalize_path($root)))) {
+				$uploads = wp_upload_dir();
+				$guarded = $uploads['basedir'] . DIRECTORY_SEPARATOR . PMXI_Plugin::TEMP_DIRECTORY;
+				if (@is_dir($guarded) && @is_writable($guarded)) {
+					return trailingslashit($guarded);
+				}
+				break;
+			}
+		}
+		return $temp;
+	}
+
+	/**
+	 * Removes what an interrupted conversion left: WordPress's fatal error handler ends the request before any cleanup runs.
+	 *
+	 * @param string $base Folder the workbooks are unpacked into, with a trailing slash
+	 */
+	protected function remove_stale_temp_dirs($base) {
+		foreach (array_unique(array($base, trailingslashit(sys_get_temp_dir()), trailingslashit(get_temp_dir()), trailingslashit(WP_CONTENT_DIR))) as $dir) {
+			foreach ((array) glob($dir . 'wp_all_import_excel_*', GLOB_ONLYDIR) as $stale) {
+				if ($stale && @filemtime($stale) < time() - DAY_IN_SECONDS) {
+					$this->recursive_rmdir($stale);
+				}
+			}
+		}
+	}
+
+	/**
 	 * Fallback method when ZipArchive is not available
 	 * Uses PhpSpreadsheet with basic optimization
 	 *
@@ -217,7 +264,7 @@ class PMXI_XLSParser{
 
 		try {
 			// Use PhpSpreadsheet with basic memory optimization
-			$reader = IOFactory::createReaderForFile($filename);
+			$reader = IOFactory::createReaderForFile($filename, self::READERS);
 
 			// Apply basic optimizations if methods exist
 			if (method_exists($reader, 'setReadDataOnly')) {
@@ -242,7 +289,7 @@ class PMXI_XLSParser{
 		} catch (Exception $e) {
 			// If all else fails, use basic IOFactory load
 			error_log("WP All Import Excel: Fallback method failed, using basic load - " . $e->getMessage());
-			return IOFactory::load($filename);
+			return IOFactory::load($filename, 0, self::READERS);
 		}
 	}
 

@@ -4,7 +4,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 Plugin Name: WP All Import
 Plugin URI: https://www.wpallimport.com/wordpress-xml-csv-import/?utm_source=import-plugin-free&utm_medium=wp-plugins-page&utm_campaign=upgrade-to-pro
 Description: The most powerful solution for importing XML and CSV files to WordPress. Create Posts and Pages with content from any XML or CSV file. A paid upgrade to WP All Import Pro is available for support and additional features.
-Version: 4.2.0
+Version: 4.2.2
 Author: Soflyy
 Requires PHP: 7.4
 Text Domain: wp-all-import
@@ -31,9 +31,14 @@ define('WP_ALL_IMPORT_ROOT_URL', rtrim(plugin_dir_url(__FILE__), '/'));
  */
 define('WP_ALL_IMPORT_PREFIX', 'pmxi_');
 
-define('PMXI_VERSION', '4.2.0');
+define('PMXI_VERSION', '4.2.2');
 
 define('PMXI_EDITION', 'free');
+
+// The bundled PhpSpreadsheet 1.x is patched with this plugin, so its end-of-support notice is noise.
+if (!defined('PHPSPREADSHEET_SILENCE_DEPRECATION')) {
+    define('PHPSPREADSHEET_SILENCE_DEPRECATION', true);
+}
 
 /**
  * Plugin root uploads folder name
@@ -151,6 +156,13 @@ final class PMXI_Plugin {
 	 */
 	const HISTORY_DIRECTORY =  WP_ALL_IMPORT_HISTORY_DIRECTORY;
 
+	/**
+	 * Bump the version to write guard files that are missing on existing sites.
+	 */
+	const DIRECTORY_GUARDS_OPTION = 'wp_all_import_directory_guards';
+	const DIRECTORY_GUARDS_VERSION = '1';
+	const DIRECTORY_GUARDS_CHECK = 'wp_all_import_directory_guards_check';
+
         /**
          *  Language domain key.
          */
@@ -255,6 +267,7 @@ final class PMXI_Plugin {
 		// register autoloading method
 		spl_autoload_register(array($this, 'autoload'));
         require_once self::ROOT_DIR . '/vendor/autoload.php';
+        PMXI_Telemetry::boot();
 
 		// require acc code
 		if (is_dir(self::ROOT_DIR . '/acc')) foreach (PMXI_Helper::safe_glob(self::ROOT_DIR . '/acc/*.php', PMXI_Helper::GLOB_RECURSE | PMXI_Helper::GLOB_PATH) as $filePath) {
@@ -340,15 +353,156 @@ final class PMXI_Plugin {
 
 		$wpallimportDirs = array( WP_ALL_IMPORT_UPLOADS_BASE_DIRECTORY, self::LOGS_DIRECTORY, self::FILES_DIRECTORY, self::TEMP_DIRECTORY, self::UPLOADS_DIRECTORY, self::HISTORY_DIRECTORY);
 
+		$created = false;
 		foreach ($wpallimportDirs as $destination) {
 
 			$dir = $uploads['basedir'] . DIRECTORY_SEPARATOR . $destination;
 
-			if ( !is_dir($dir)) wp_mkdir_p($dir);
-
-			if ( ! @file_exists($dir . DIRECTORY_SEPARATOR . 'index.php') ) @touch( $dir . DIRECTORY_SEPARATOR . 'index.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch
+			if ( ! is_dir($dir) && wp_mkdir_p($dir) ) {
+				$created = true;
+			}
 
 		}
+
+		$recorded = get_option( self::DIRECTORY_GUARDS_OPTION ) === self::DIRECTORY_GUARDS_VERSION;
+		if ( $created || ! $recorded || ! self::directory_guards_present( $uploads['basedir'] ) ) {
+			// Recorded only once every guard exists, so a folder that was unwritable is retried on later requests.
+			if ( self::write_directory_guards( $uploads['basedir'] ) && ! $recorded ) {
+				update_option( self::DIRECTORY_GUARDS_OPTION, self::DIRECTORY_GUARDS_VERSION, true );
+			}
+		}
+	}
+
+	/**
+	 * @param string $basedir Uploads base directory.
+	 * @return bool
+	 */
+	public static function directory_guards_present( $basedir ) {
+		foreach ( array( self::LOGS_DIRECTORY, self::TEMP_DIRECTORY, self::UPLOADS_DIRECTORY, self::HISTORY_DIRECTORY ) as $destination ) {
+			if ( ! @file_exists( $basedir . DIRECTORY_SEPARATOR . $destination . DIRECTORY_SEPARATOR . '.htaccess' ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Never replaces an existing file, so a customer-edited .htaccess survives.
+	 * No .htaccess in the base folder or files/: files/ would inherit one, and customers link to files/ as feed or image URLs.
+	 *
+	 * @param string $basedir Uploads base directory.
+	 * @return bool True when every .htaccess guard exists afterwards.
+	 */
+	public static function write_directory_guards( $basedir ) {
+		$deny = "<IfModule mod_authz_core.c>\n\tRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n\tOrder deny,allow\n\tDeny from all\n</IfModule>\n";
+
+		$htaccess = array(
+			WP_ALL_IMPORT_UPLOADS_BASE_DIRECTORY => false,
+			self::LOGS_DIRECTORY                 => $deny,
+			self::TEMP_DIRECTORY                 => $deny,
+			self::UPLOADS_DIRECTORY              => $deny,
+			self::HISTORY_DIRECTORY              => $deny,
+			self::FILES_DIRECTORY                => false,
+		);
+
+		// phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents,WordPress.WP.AlternativeFunctions.file_system_operations_is_writable
+		foreach ( $htaccess as $destination => $rules ) {
+			$dir = $basedir . DIRECTORY_SEPARATOR . $destination;
+			if ( ! @is_dir( $dir ) || ! @is_writable( $dir ) ) {
+				continue;
+			}
+			if ( ! @file_exists( $dir . DIRECTORY_SEPARATOR . 'index.php' ) ) {
+				@file_put_contents( $dir . DIRECTORY_SEPARATOR . 'index.php', "<?php\n// Silence is golden.\n" );
+			}
+			if ( $rules && ! @file_exists( $dir . DIRECTORY_SEPARATOR . '.htaccess' ) ) {
+				@file_put_contents( $dir . DIRECTORY_SEPARATOR . '.htaccess', "# BEGIN WP All Import\n" . $rules . "# END WP All Import\n" );
+			}
+		}
+		// phpcs:enable
+
+		clearstatcache();
+
+		return self::directory_guards_present( $basedir );
+	}
+
+	/**
+	 * The .htaccess guards only work on Apache, so probe files are requested the way a visitor would.
+	 *
+	 * @param bool $refresh Ask again rather than reuse the kept answer.
+	 * @return string protected, exposed or unknown
+	 */
+	public static function directory_guards_status( $refresh = false ) {
+		$status = $refresh ? false : get_transient( self::DIRECTORY_GUARDS_CHECK );
+		if ( in_array( $status, array( 'protected', 'exposed', 'unknown' ), true ) ) {
+			return $status;
+		}
+
+		$uploads = wp_upload_dir();
+		// A firewall or a site-wide login also answers 403/401, so a denied probe only counts when an unguarded file is served.
+		$control = self::directory_guards_probe( $uploads, WP_ALL_IMPORT_UPLOADS_BASE_DIRECTORY, 'txt' );
+		if ( 'served' !== $control ) {
+			$status = 'unknown';
+		} else {
+			$status = 'protected';
+			foreach ( array( self::LOGS_DIRECTORY => 'html', self::UPLOADS_DIRECTORY => 'xml' ) as $folder => $extension ) {
+				$probe = self::directory_guards_probe( $uploads, $folder, $extension );
+				if ( 'served' === $probe ) {
+					$status = 'exposed';
+					break;
+				}
+				if ( 'denied' !== $probe ) {
+					$status = 'unknown';
+				}
+			}
+		}
+
+		set_transient( self::DIRECTORY_GUARDS_CHECK, $status, 'unknown' === $status ? DAY_IN_SECONDS : WEEK_IN_SECONDS );
+
+		return $status;
+	}
+
+	/**
+	 * @param array  $uploads   wp_upload_dir()
+	 * @param string $folder    Folder under the uploads base directory
+	 * @param string $extension Probe file extension
+	 * @return string served, denied or unknown
+	 */
+	private static function directory_guards_probe( $uploads, $folder, $extension ) {
+		$dir   = $uploads['basedir'] . DIRECTORY_SEPARATOR . $folder;
+		$name  = 'guard-check-' . wp_generate_password( 12, false ) . '.' . $extension;
+		$token = wp_generate_password( 32, false );
+		// phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents,WordPress.WP.AlternativeFunctions.unlink_unlink,WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( ! @is_dir( $dir ) || ! @file_put_contents( $dir . DIRECTORY_SEPARATOR . $name, $token ) ) {
+			return 'unknown';
+		}
+
+		$url      = $uploads['baseurl'] . '/' . str_replace( DIRECTORY_SEPARATOR, '/', $folder ) . '/' . $name;
+		$response = wp_remote_get( $url, array( 'timeout' => 5, 'redirection' => 0, 'sslverify' => false ) );
+		@unlink( $dir . DIRECTORY_SEPARATOR . $name );
+		// phpcs:enable
+
+		$code = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
+		if ( 200 === $code && trim( wp_remote_retrieve_body( $response ) ) === $token ) {
+			return 'served';
+		}
+
+		return in_array( $code, array( 401, 403 ), true ) ? 'denied' : 'unknown';
+	}
+
+	/**
+	 * Prefix locations with ^~, which nginx applies before any regex location, wherever they are pasted.
+	 *
+	 * @return string nginx location blocks that deny the guarded folders.
+	 */
+	public static function directory_guards_nginx_rules() {
+		$uploads = wp_upload_dir();
+		$path    = untrailingslashit( (string) wp_parse_url( $uploads['baseurl'], PHP_URL_PATH ) );
+		$rules   = array();
+		foreach ( array( self::LOGS_DIRECTORY, self::TEMP_DIRECTORY, self::UPLOADS_DIRECTORY, self::HISTORY_DIRECTORY ) as $folder ) {
+			$rules[] = 'location ^~ ' . $path . '/' . str_replace( DIRECTORY_SEPARATOR, '/', $folder ) . '/ { deny all; }';
+		}
+
+		return implode( "\n", $rules );
 	}
 
 	public function init(){

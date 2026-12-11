@@ -11,6 +11,13 @@ $cleanup_url = add_query_arg(array('action' => 'cleanup', '_wpnonce' => wp_creat
 
 	<div class="wpallimport-content-section wpai-set__panel">
 
+		<?php if ( ! empty($folder_guard_rules)): ?>
+			<div class="notice notice-error inline wpai-set__notice wpai-folder-guards-exposed">
+				<p><?php esc_html_e('A test file in the wpallimport/logs or wpallimport/uploads folder could be downloaded from the web, so anyone who knows a file\'s address can download import logs and import files. WP All Import blocks its logs, temp, uploads and history folders with .htaccess rules, which only Apache reads. Ask your host to block them; on nginx, add this to the site\'s server block:', 'wp-all-import'); ?></p>
+				<pre><?php echo esc_html($folder_guard_rules); ?></pre>
+			</div>
+		<?php endif; ?>
+
 		<?php wpai_settings_group(__('Storage', 'wp-all-import')); ?>
 
 		<?php

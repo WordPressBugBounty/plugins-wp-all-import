@@ -1,0 +1,22 @@
+{
+    "name": "soflyy/wpai-telemetry",
+    "description": "Usage telemetry client shared by WP All Import and WP All Export plugins. Sends to the WPAI licensing server's ingest, never to third parties directly.",
+    "type": "library",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "php": "^7.4 || ^8.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^9.6"
+    },
+    "autoload": {
+        "psr-4": {
+            "Soflyy\\WpaiTelemetry\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Soflyy\\WpaiTelemetry\\Tests\\": "tests/"
+        }
+    }
+}

@@ -97,7 +97,9 @@ class PMXI_Import_Record extends PMXI_Model_Record {
 		if ( is_array($options) ) {
 			$this['options'] = PMXI_ParseOptions::stamp_new_import($options);
 		}
-		return parent::insert();
+		$result = parent::insert();
+		PMXI_Telemetry::created($this);
+		return $result;
 	}
 
 	public function set($field, $value = NULL) {
@@ -129,11 +131,24 @@ class PMXI_Import_Record extends PMXI_Model_Record {
      * @chainable
      */
     public function execute($logger = NULL, $cron = true, $history_log_id = false) {
-
         if ( ! $this->startsFreshRun() && $this->refuseRun($logger) ) {
             return $this;
         }
 
+        PMXI_Telemetry::watch_run($this->id);
+        try {
+            $result = $this->run_import($logger, $cron, $history_log_id);
+            if (is_array($result) && isset($result['status']) && $result['status'] >= 400) {
+                PMXI_Telemetry::failed_run($this->id, $result['message'] ?? 'The import could not finish.', 'source_error');
+            }
+            return $result;
+        } catch (\Throwable $e) {
+            PMXI_Telemetry::failed_run($this->id, $e);
+            throw $e;
+        }
+    }
+
+    private function run_import($logger, $cron, $history_log_id) {
         $uploads = wp_upload_dir();
 
         if ($this->path) {
@@ -844,6 +859,7 @@ class PMXI_Import_Record extends PMXI_Model_Record {
 	public function process($xml, $logger = NULL, $chunk = false, $is_cron = false, $xpath_prefix = '', $loop = 0) {
 
 		add_filter('user_has_cap', array($this, '_filter_has_cap_unfiltered_html')); kses_init(); // do not perform special filtering for imported content
+		try {
 
 		$cxpath = $xpath_prefix . $this->xpath;
 
@@ -3068,7 +3084,7 @@ class PMXI_Import_Record extends PMXI_Model_Record {
                                     $full_size = preg_replace('%-\d{2,4}x\d{2,4}%', '', $image);
                                     if ($full_size != $image){
                                         // check if full size image exists
-                                        $full_size_headers = get_headers($full_size, true);
+                                        $full_size_headers = wp_remote_retrieve_headers(pmxi_remote_get($full_size, array('method' => 'HEAD', 'redirection' => 5, 'timeout' => 10)));
                                         if (!empty($full_size_headers['Content-Type'])) {
 	                                        if (is_array($full_size_headers['Content-Type'])) {
 		                                        $full_size_headers['Content-Type'] = end($full_size_headers['Content-Type']);
@@ -3560,11 +3576,14 @@ class PMXI_Import_Record extends PMXI_Model_Record {
 															/* translators: see placeholders in the string below */
 															$logger and call_user_func($logger, sprintf(__('- Searching for existing image `%s`', 'wp-all-import'), $wpai_image_path));
 
-															if ( @file_exists($wpai_image_path) and @copy( $wpai_image_path, $image_filepath )){
+															$wpai_image_path = wp_all_import_is_safe_upload_filename($image_filepath) ? wp_all_import_files_dir_path($url) : false;
+
+															if ( $wpai_image_path and @copy( $wpai_image_path, $image_filepath )){
 																$download_image = false;
 																// validate import attachments
 																if ($bundle_data['type'] == 'files'){
-																	if( ! $wp_filetype = wp_check_filetype(wp_all_import_basename($image_filepath), null )) {
+																	$wp_filetype = wp_check_filetype(wp_all_import_basename($image_filepath), null);
+																	if ( ! wp_all_import_is_safe_upload_filename($image_filepath) ) {
 																		/* translators: see placeholders in the string below */
 																		$logger and call_user_func($logger, sprintf(__('- <b>WARNING</b>: Can\'t detect attachment file type %s', 'wp-all-import'), trim($image_filepath)));
 																		$logger and !$is_cron and PMXI_Plugin::$session->warnings++;
@@ -3877,6 +3896,13 @@ class PMXI_Import_Record extends PMXI_Model_Record {
 
                                         $attachment_filepath = $targetDir . '/' . sanitize_file_name($attachment_filename);
 
+                                        if ( ! wp_all_import_is_safe_upload_filename(sanitize_file_name($attachment_filename)) ) {
+                                            /* translators: %s: attachment URL */
+                                            $logger and call_user_func($logger, sprintf(__('- <b>WARNING</b>: File type of %s is not allowed, so the attachment was skipped', 'wp-all-import'), trim($atch_url)));
+                                            $logger and !$is_cron and PMXI_Plugin::$session->warnings++;
+                                            continue;
+                                        }
+
                                         if ($this->options['is_search_existing_attach']){
 
                                             // search existing attachment
@@ -3899,9 +3925,12 @@ class PMXI_Import_Record extends PMXI_Model_Record {
                                                 /* translators: see placeholders in the string below */
                                                 $logger and call_user_func($logger, sprintf(__('- Searching for existing file `%s`', 'wp-all-import'), $wpai_file_path));
 
-                                                if ( @file_exists($wpai_file_path) and @copy( $wpai_file_path, $attachment_filepath )){
+                                                $wpai_file_path = wp_all_import_files_dir_path($atch_url);
+
+                                                if ( $wpai_file_path and @copy( $wpai_file_path, $attachment_filepath )){
+                                                    $wp_filetype = wp_check_filetype(wp_all_import_basename($attachment_filepath), null);
                                                     // validate import attachments
-                                                    if( ! $wp_filetype = wp_check_filetype(wp_all_import_basename($attachment_filepath), null )) {
+                                                    if ( ! wp_all_import_is_safe_upload_filename($attachment_filepath) ) {
                                                         /* translators: see placeholders in the string below */
                                                         $logger and call_user_func($logger, sprintf(__('- <b>WARNING</b>: Can\'t detect attachment file type %s', 'wp-all-import'), trim($attachment_filepath)));
                                                         $logger and !$is_cron and PMXI_Plugin::$session->warnings++;
@@ -3927,20 +3956,15 @@ class PMXI_Import_Record extends PMXI_Model_Record {
 
                                             $request = get_file_curl(trim($atch_url), $attachment_filepath);
 
-                                            $get_ctx = stream_context_create(array('http' => array('timeout' => 5)));
-
-                                            if ( (is_wp_error($request) or $request === false)  and ! @file_put_contents($attachment_filepath, @file_get_contents(trim($atch_url), false, $get_ctx))) {
+                                            if ( (is_wp_error($request) or $request === false) and ! pmxi_stream_download(trim($atch_url), $attachment_filepath) ) {
                                                 /* translators: see placeholders in the string below */
                                                 $logger and call_user_func($logger, sprintf(__('- <b>WARNING</b>: Attachment file %1$s cannot be saved locally as %2$s', 'wp-all-import'), trim($atch_url), $attachment_filepath));
                                                 /* translators: see placeholders in the string below */
                                                 is_wp_error($request) and $logger and call_user_func($logger, sprintf(__('- <b>WP Error</b>: %s', 'wp-all-import'), $request->get_error_message()));
                                                 $logger and !$is_cron and PMXI_Plugin::$session->warnings++;
                                                 wp_delete_file($attachment_filepath); // delete file since failed upload may result in empty file created
-                                            } elseif( ! $wp_filetype = wp_check_filetype(wp_all_import_basename($attachment_filename), null )) {
-                                                /* translators: see placeholders in the string below */
-                                                $logger and call_user_func($logger, sprintf(__('- <b>WARNING</b>: Can\'t detect attachment file type %s', 'wp-all-import'), trim($atch_url)));
-                                                $logger and !$is_cron and PMXI_Plugin::$session->warnings++;
                                             } else {
+                                                $wp_filetype = wp_check_filetype(wp_all_import_basename($attachment_filepath), null);
                                                 $create_file = true;
                                             }
                                         }
@@ -4296,10 +4320,14 @@ class PMXI_Import_Record extends PMXI_Model_Record {
 		foreach ($tmp_files as $file) { // remove all temporary files created
 			wp_delete_file($file);
 		}
+		XmlImportTemplateCodeGenerator::removeGeneratedFiles();
 
-		remove_filter('user_has_cap', array($this, '_filter_has_cap_unfiltered_html')); kses_init(); // return any filtering rules back if they has been disabled for import procedure
+		$is_import_complete and \Wpai\WordPress\TemplateTempFiles::sweepAfterImport($logger);
 
 		return $this;
+		} finally {
+			remove_filter('user_has_cap', array($this, '_filter_has_cap_unfiltered_html')); kses_init(); // return any filtering rules back if they has been disabled for import procedure
+		}
 	}
 
     private function getRecordTitle($articleData){
@@ -4331,19 +4359,23 @@ class PMXI_Import_Record extends PMXI_Model_Record {
         /* translators: see placeholders in the string below */
         $logger and call_user_func($logger, sprintf(__('- Downloading image from `%s`', 'wp-all-import'), $url));
 
+        if ( ! wp_all_import_is_safe_upload_filename($image_filepath) ) {
+            /* translators: %s: file URL */
+            $logger and call_user_func($logger, sprintf(__('- <b>WARNING</b>: File type of %s is not allowed, so it was skipped', 'wp-all-import'), $url));
+            $logger and !$is_cron and PMXI_Plugin::$session->warnings++;
+            return false;
+        }
+
         $request = get_file_curl($url, $image_filepath);
 
-        $get_ctx = stream_context_create(array('http' => array('timeout' => 5)));
-
-        if ( (is_wp_error($request) or $request === false) and ! @file_put_contents($image_filepath, @file_get_contents($url, false, $get_ctx))) {
+        if ( (is_wp_error($request) or $request === false) and ! pmxi_stream_download($url, $image_filepath) ) {
             /* translators: see placeholders in the string below */
             $logger and call_user_func($logger, sprintf(__('- <b>WARNING</b>: File %1$s can not be downloaded, response %2$s', 'wp-all-import'), $url, maybe_serialize($request)));
             wp_delete_file($image_filepath); // delete file since failed upload may result in empty file created
         } else {
             if ($type == 'images') {
                 $is_svg = preg_match('%\W(svg)$%i', wp_all_import_basename($image_filepath));
-                // get_file_curl() already sanitized a successful download; the fallback fetch above did not.
-                $is_clean_svg = $is_svg && ( ! ( is_wp_error($request) || $request === false ) || false !== wp_all_import_sanitize_svg( $image_filepath ) );
+                $is_clean_svg = $is_svg;
                 if ( $is_clean_svg or ! $is_svg and $file_info = apply_filters('pmxi_getimagesize', @getimagesize($image_filepath), $image_filepath) and in_array($file_info[2], wp_all_import_supported_image_types())) {
                     $downloaded = true;
                     if ($is_svg){
@@ -4491,7 +4523,7 @@ class PMXI_Import_Record extends PMXI_Model_Record {
     public function runRefusalMessage() {
         if ( $this->ordersRequireOrderEngine() ) {
             $message = $this->orderPluginUpdateMessage();
-            return '' !== $message ? $message : __('Importing WooCommerce Orders requires WP All Import - WooCommerce Order Import Add-On. No orders were created, updated or deleted.', 'wp-all-import');
+            return '' !== $message ? $message : __('Importing WooCommerce Orders requires WP All Import - Order Import for WooCommerce. No orders were created, updated or deleted.', 'wp-all-import');
         }
         return '';
     }
@@ -5141,7 +5173,11 @@ class PMXI_Import_Record extends PMXI_Model_Record {
 			wp_cache_delete( $expired, 'options' );
 			delete_option($expired);
 		}
-		return ($is_delete_import) ? parent::delete() : true;
+		$result = ($is_delete_import) ? parent::delete() : true;
+		if ($is_delete_import && $result) {
+			PMXI_Telemetry::deleted($this->id);
+		}
+		return $result;
 	}
 
 	public function canBeScheduled()

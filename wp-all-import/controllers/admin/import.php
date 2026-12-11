@@ -211,6 +211,9 @@ class PMXI_Admin_Import extends PMXI_Controller_Admin {
 			$upload_details = array();
 
 			if ('upload' == $this->input->post('type')) {
+				if ( '' !== (string) $post['filepath'] && ! preg_match('%^https?://%i', $post['filepath']) && ! wp_all_import_is_uploads_file($post['filepath']) ) {
+					$post['filepath'] = '';
+				}
 				$uploader = new PMXI_Upload($post['filepath'], $this->errors, rtrim(str_replace(basename($post['filepath']), '', $post['filepath']), '/'), $parse_options);
 				$upload_result = $uploader->upload();
 				if ($upload_result instanceof WP_Error) {
@@ -226,6 +229,9 @@ class PMXI_Admin_Import extends PMXI_Controller_Admin {
 				}
 			} elseif ('url' == $this->input->post('type')) {
                 $post['url'] = trim($post['url']);
+				if ( ! empty($post['downloaded']) && ! wp_all_import_is_uploads_download($post['downloaded']) ) {
+					$post['downloaded'] = '';
+				}
 				if ( ! empty($post['downloaded']) ){
 					$downloaded = json_decode($post['downloaded'], true);
 					$upload_details = $downloaded;
@@ -255,6 +261,9 @@ class PMXI_Admin_Import extends PMXI_Controller_Admin {
 					}
 				}
 			} elseif ( 'ftp' == $this->input->post('type')) {
+                if ( ! empty($post['downloaded']) && ! wp_all_import_is_uploads_download($post['downloaded']) ) {
+                    $post['downloaded'] = '';
+                }
                 if ( ! empty($post['downloaded']) ){
                     $downloaded = json_decode($post['downloaded'], true);
                     $upload_details = $downloaded;
@@ -569,6 +578,7 @@ class PMXI_Admin_Import extends PMXI_Controller_Admin {
 		if ($this->input->post('is_submitted') and $this->errors->get_error_codes()) {
             PMXI_Plugin::$session->clean_session();
         }
+		PMXI_Telemetry::wizard_step_viewed('index', $this->data, !$this->isWizard);
 		$this->render();
 	}
 
@@ -630,6 +640,7 @@ class PMXI_Admin_Import extends PMXI_Controller_Admin {
 			}
 		}
 		// workaround to prevent rendered XML representation to eat memory since it has to be stored in memory when output is bufferred
+		PMXI_Telemetry::wizard_step_viewed('element', $this->data, !$this->isWizard);
 		$this->render();
 	}
 
@@ -1923,6 +1934,7 @@ class PMXI_Admin_Import extends PMXI_Controller_Admin {
 
 
 
+		PMXI_Telemetry::wizard_step_viewed('template', $this->data, !$this->isWizard);
 		$this->render();
 	}
 
@@ -2183,6 +2195,9 @@ class PMXI_Admin_Import extends PMXI_Controller_Admin {
 					case 'upload':
 						$filePath = $this->input->post('filepath');
 						if ($this->data['import']['path'] != $filePath){
+							if ( ! wp_all_import_is_uploads_file($filePath) ) {
+								$filePath = '';
+							}
 							$uploader = new PMXI_Upload($filePath, $this->errors);
 							$upload_result = $uploader->upload();
 						}
@@ -2552,6 +2567,7 @@ class PMXI_Admin_Import extends PMXI_Controller_Admin {
                 break;
         }
 
+		PMXI_Telemetry::wizard_step_viewed('options', $this->data, !$this->isWizard);
 		$this->render();
 	}
 
@@ -2596,11 +2612,12 @@ class PMXI_Admin_Import extends PMXI_Controller_Admin {
 
 			if ( ! $this->errors->get_error_codes()) { // no validation errors found
 				// phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect
-				wp_redirect(esc_url_raw(add_query_arg('action', 'process', $this->baseUrl))); die();
+				wp_redirect(esc_url_raw(add_query_arg(array('action' => 'process', '_wpnonce_process' => wp_create_nonce('process')), $this->baseUrl))); die();
 			}
 
 		}
 
+		PMXI_Telemetry::wizard_step_viewed('confirm', $this->data, !$this->isWizard);
 		$this->render();
 	}
 
@@ -2621,6 +2638,13 @@ class PMXI_Admin_Import extends PMXI_Controller_Admin {
 		$log_storage = (int) PMXI_Plugin::getInstance()->getOption('log_storage');
 
 		if ( ! PMXI_Plugin::is_ajax() ) {
+
+			// The wizard's confirm step redirects here with a process nonce; Manage Imports runs it after checking its own confirm nonce.
+			$nonce_ok = wp_verify_nonce( sanitize_text_field( wp_unslash( $_REQUEST['_wpnonce_process'] ?? '' ) ), 'process' )
+				|| wp_verify_nonce( sanitize_text_field( wp_unslash( $_REQUEST['_wpnonce_confirm'] ?? '' ) ), 'confirm' );
+			if ( ! $nonce_ok ) {
+				wp_nonce_ays( 'process' );
+			}
 
 			$import->set(
 				(empty(PMXI_Plugin::$session->source) ? array() : PMXI_Plugin::$session->source)
@@ -2807,6 +2831,7 @@ class PMXI_Admin_Import extends PMXI_Controller_Admin {
 
 			$this->data['ajax_processing'] = true;
 
+			PMXI_Telemetry::wizard_step_viewed('process', $this->data, !$this->isWizard);
 			$this->render();
 			wp_ob_end_flush_all(); flush();
 			// phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged
@@ -2837,6 +2862,8 @@ class PMXI_Admin_Import extends PMXI_Controller_Admin {
 		}
 
 		$logger = apply_filters('wp_all_import_logger', $logger);
+
+        PMXI_Telemetry::watch_run($import->id);
 
 		PMXI_Plugin::$session->set('start_time', (empty(PMXI_Plugin::$session->start_time)) ? time() : PMXI_Plugin::$session->start_time);
 

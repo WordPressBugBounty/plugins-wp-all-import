@@ -93,15 +93,8 @@ class XmlImportAstSequence extends XmlImportAstStatement
     if (!array_key_exists($xpath->getValue(), $this->variables))
     {
       $var = '$v' . $this->sequenceNumber . '_' . $this->varNumber++;
-      $value =     $escapedValue = strtr($xpath->getValue(), array(
-    	"\n" => "\\n",
-    	"\t" => "\\t",
-    	"\r" => "\\r",
-    	"$" => "\\$",
-    	"\"" => "\\\"",
-    	"\\" => "\\\\",
-      ));
-      $result = $var . ' = {{XML}}->xpath("' . $value . '");';
+      // Single quotes: the {{XML}} placeholder must never turn into {$...} interpolation inside the literal.
+      $result = $var . ' = {{XML}}->xpath(' . var_export((string) $xpath->getValue(), true) . ');';
       $this->variables[$xpath->getValue()] = $var;
       $this->variableDefinitions[] = $result;
     }

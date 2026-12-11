@@ -76,11 +76,39 @@ if( !function_exists('wpai_wp_enqueue_code_editor')){
     }
 }
 
+if ( ! function_exists('pmxi_compare') ) {
+    function pmxi_compare( $left, $operator, $right ) {
+        $unquote = function ( $value ) {
+            $value = trim((string) $value);
+            if (strlen($value) >= 2 && in_array($value[0], array('"', "'"), true) && substr($value, -1) === $value[0]) {
+                $value = substr($value, 1, -1);
+            }
+            return $value;
+        };
+        $left  = $unquote($left);
+        $right = $unquote($right);
+        if (is_numeric($left) && is_numeric($right)) {
+            $left  = $left + 0;
+            $right = $right + 0;
+        }
+        switch (trim($operator)) {
+            case '==':  return $left == $right;
+            case '===': return $left === $right;
+            case '!=':
+            case '<>':  return $left != $right;
+            case '!==': return $left !== $right;
+            case '<':   return $left < $right;
+            case '>':   return $left > $right;
+            case '<=':  return $left <= $right;
+            case '>=':  return $left >= $right;
+        }
+        return false;
+    }
+}
+
 if ( ! function_exists('pmxi_if') ) {
     function pmxi_if( $left_condition, $operand, $right_condition, $then, $else = '' ) {
-        $str = trim(implode(' ', array($left_condition, html_entity_decode($operand), $right_condition)));
-        // phpcs:ignore Generic.PHP.ForbiddenFunctions.Found
-        return (eval ("return ($str);")) ? $then : $else;
+        return pmxi_compare($left_condition, html_entity_decode((string) $operand), $right_condition) ? $then : $else;
     }
 }
 
@@ -100,7 +128,7 @@ if ( ! function_exists('pmxi_human_filesize') ) {
 
 if ( ! function_exists('pmxi_get_remote_image_ext') ) {
     function pmxi_get_remote_image_ext( $filePath ) {
-        $response = wp_remote_get($filePath);
+        $response = pmxi_remote_get($filePath);
         $headers = wp_remote_retrieve_headers( $response );
         $content_type = (!empty($headers['content-type'])) ? explode('/', $headers['content-type']) : false;
         if (!empty($content_type[1])){
@@ -111,7 +139,7 @@ if ( ! function_exists('pmxi_get_remote_image_ext') ) {
             if (preg_match('%svg%i', $content_type[1])) return 'svg';
             if (preg_match('%webp%i', $content_type[1])) return 'webp';
             if (preg_match('%pdf%i', $content_type[1])) return 'pdf';
-            return ($content_type[1] == "unknown") ? "" : $content_type[1];
+            return ($content_type[1] == "unknown" || ! wp_all_import_is_safe_upload_filename('file.' . $content_type[1])) ? "" : $content_type[1];
         }
         return '';
     }
@@ -563,16 +591,19 @@ if(!function_exists('pmxi_maybe_unserialize'))
 	}
 }
 
+if (!function_exists('wp_all_import_get_data_file_extensions')) {
+    function wp_all_import_get_data_file_extensions() {
+        return array('xml', 'csv', 'txt', 'json', 'sql', 'dat', 'psv', 'tsv', 'xls', 'xlsx');
+    }
+}
+
 if (!function_exists('wp_all_import_get_allowed_zip_extensions')) {
     /**
      * Get allowed file extensions for zip extraction (whitelist approach)
      * @return array
      */
     function wp_all_import_get_allowed_zip_extensions() {
-        // Data file extensions
-        $data_extensions = array(
-            'xml', 'csv', 'txt', 'json', 'sql', 'dat', 'psv', 'tsv', 'xls', 'xlsx'
-        );
+        $data_extensions = wp_all_import_get_data_file_extensions();
 
         // Get image extensions from WordPress and plugin
         $image_extensions = array();

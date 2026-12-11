@@ -117,6 +117,7 @@ class PMXI_Admin_Manage extends PMXI_Controller_Admin {
             'id' => '',
         ));
         if ( ! empty($get['id']) ) {
+            check_admin_referer('disable_skip_posts-' . $get['id']);
             $import = new PMXI_Import_Record();
             $import->getById($get['id']);
             if ( ! $import->isEmpty() ) {

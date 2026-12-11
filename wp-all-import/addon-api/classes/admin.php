@@ -50,6 +50,8 @@ class PMXI_Addon_Admin {
         if ( 'pmxi-addon-admin-script' !== $handle ) {
             return $tag;
         }
+        // Older WordPress prints type='text/javascript', and browsers keep the first type attribute.
+        $tag = preg_replace( '/\stype=([\'"])text\/javascript\1/', '', $tag );
         $tag = str_replace( ' src', ' type="module" src', $tag );
 
         return $tag;

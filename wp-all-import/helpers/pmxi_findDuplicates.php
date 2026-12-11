@@ -80,7 +80,8 @@ function pmxi_findDuplicates($articleData, $custom_duplicate_name = '', $custom_
                     if (trim($custom_duplicate_name) == '_sku' && function_exists('wp_all_import_get_product_id_by_sku')) {
                         $id = wp_all_import_get_product_id_by_sku(trim($custom_duplicate_value));
                     } else {
-                        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
+                        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders
+                        $placeholders = implode(',', array_fill(0, count($post_types), '%s'));
                         $id = $wpdb->get_var(
                             $wpdb->prepare(
                                 "
@@ -88,16 +89,15 @@ function pmxi_findDuplicates($articleData, $custom_duplicate_name = '', $custom_
                             FROM {$wpdb->posts} as posts
                             INNER JOIN {$wpdb->postmeta} AS lookup ON posts.ID = lookup.post_id
                             WHERE
-                            posts.post_type IN ( '" . implode("','", $post_types) . "' )
+                            posts.post_type IN ( $placeholders )
                             AND lookup.meta_key = %s
                             AND lookup.meta_value = %s
                             LIMIT 1
                             ",
-                                trim($custom_duplicate_name),
-                                trim($custom_duplicate_value)
+                                array_merge($post_types, array(trim($custom_duplicate_name), trim($custom_duplicate_value)))
                             )
                         );
-                        // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
+                        // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQLPlaceholders
                     }
 
                     if ($id) {
@@ -177,12 +177,16 @@ function pmxi_findDuplicates($articleData, $custom_duplicate_name = '', $custom_
                     // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
                     break;
                 case 'comments':
-                    $field = 'comment_' . $duplicate_indicator; // post_title or post_content
+                    $allowed_comment_fields = array( 'content' => 'comment_content' );
+                    if ( ! is_string( $duplicate_indicator ) || ! isset( $allowed_comment_fields[ $duplicate_indicator ] ) ) {
+                        return false;
+                    }
+                    $field = $allowed_comment_fields[ $duplicate_indicator ];
                     // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
                     return $wpdb->get_col($wpdb->prepare("
             SELECT comment_ID FROM " . $wpdb->comments . "
             WHERE
-                AND comment_ID != %s
+                comment_ID != %s
                 AND REPLACE(REPLACE(REPLACE($field, ' ', ''), '\\t', ''), '\\n', '') = %s
             ",
                         isset($articleData['ID']) ? $articleData['ID'] : 0,
@@ -191,7 +195,11 @@ function pmxi_findDuplicates($articleData, $custom_duplicate_name = '', $custom_
                     // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
                     break;
                 default:
-                    $field = 'post_' . $duplicate_indicator; // post_title or post_content
+                    $allowed_post_fields = array( 'title' => 'post_title', 'content' => 'post_content' );
+                    if ( ! is_string( $duplicate_indicator ) || ! isset( $allowed_post_fields[ $duplicate_indicator ] ) ) {
+                        return false;
+                    }
+                    $field = $allowed_post_fields[ $duplicate_indicator ];
                     // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
                     return $wpdb->get_col($wpdb->prepare("
             SELECT ID FROM " . $wpdb->posts . "

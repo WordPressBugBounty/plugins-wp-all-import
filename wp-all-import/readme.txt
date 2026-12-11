@@ -1,8 +1,8 @@
 === WP All Import – Drag & Drop Import for CSV, XML, Excel & Google Sheets ===
 Contributors: soflyy, wpallimport
 Requires at least: 5.0
-Tested up to: 7.1
-Stable tag: 4.2.0
+Tested up to: 7.2
+Stable tag: 4.2.2
 Requires PHP: 7.4
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -98,6 +98,18 @@ You can submit the [support form on our website](https://www.wpallimport.com/sup
 Need to [import Excel, XML and CSV to WooCommerce?](http://wordpress.org/plugins/woocommerce-xml-csv-product-import/) Check out our WooCommerce add-on.
 
 [WooCommerce Excel, XML & CSV Import Pro Version](http://www.wpallimport.com/woocommerce-product-import/?utm_source=import-plugin-free&utm_medium=readme&utm_campaign=import-wooco-products)
+
+== External services ==
+
+WP All Import can send usage data to our server, update.wpallimport.com, which forwards it to PostHog, our product analytics service. This is off by default. Nothing is sent unless a site administrator turns on "Allow Usage Tracking" when prompted or under All Import › Settings, and sending stops when that setting is turned off. The setting is shared with WP All Export.
+
+When usage tracking is on, the plugin sends:
+
+* Which features and wizard steps are used, and whether imports succeed or fail, with counts and timings.
+* A random install ID and the site URL.
+* The plugin version and environment details: WordPress, PHP and database versions, locale, active theme, active plugins and their versions, and memory and time limits.
+
+It never sends the contents of your import files or posts, and never sends user, customer or order details. We use this data only to decide which features and import types to improve first.
 
 == Frequently Asked Questions ==
 
@@ -197,6 +209,28 @@ If you are using the free version of the plugin, you can obtain support through 
 4. Manage imports.
 
 == Changelog ==
+
+= 4.2.2 =
+* security improvement: for images and files imported through add-ons, SVG images inside zip and tar files are sanitized and more private network addresses are refused for downloads
+* security improvement: update PhpSpreadsheet to 1.30.9-p1, our maintained copy of its last 1.x release with the security fixes upstream no longer backports
+* new feature: optional usage tracking, off until you allow it in the notice or in Settings
+* bug fix: add-on fields did not load on older WordPress versions
+
+= 4.2.1 =
+* security improvement: import templates can no longer run PHP through {xpath} expressions (even with PHP functions turned off), quoted [MATH()] arguments or pmxi_if() values; a quoted [MATH()] argument may now hold only numbers and arithmetic
+* security improvement: crafted import templates and import files can no longer inject SQL when matching existing items
+* security improvement: image, file and feed downloads can no longer reach private network addresses or other services on the site's own server, including through redirects, IPv6 addresses, percent-encoded host names, local addresses written as 0, 0.0.0.0 or in hex, a server name that resolves to 127.0.1.1, fallback downloads and the Test images button
+* security improvement: images and attachments are only saved when WordPress allows their file type for uploads, except SVG images, which are sanitized instead, and never under an executable name such as .php or .php.jpg
+* security improvement: feeds are no longer saved under executable file names, and .tar.gz feeds no longer unpack anything but data and image files
+* security improvement: "Search for existing files" no longer copies files from outside the import files folder
+* security improvement: import logs, import history and temporary files can no longer be opened directly in a browser on Apache servers
+* security improvement: Site Health and Settings > Files warn when WP All Import's logs and uploads folders can be downloaded from the web, with the rules to block them on nginx
+* security improvement: a crafted .xls file can no longer use up the server's memory or stall an import, or make the site connect to an FTP address
+* security improvement: files named .xls or .xlsx are no longer opened as OpenDocument, Gnumeric or SYLK spreadsheets
+* security improvement: Excel files read with the alternative method are unpacked under a random name, never inside the site folder, only the parts that are read are unpacked, and what an interrupted conversion leaves is removed by the next one
+* improvement: leftover temporary import files older than a day are now cleared after each completed import and by Clean up temp files
+* bug fix: with Secure mode on, import logs and unfinished imports were lost when the site's security keys changed
+* bug fix: temporary files could be left behind when an import stopped with an error
 
 = 4.2.0 =
 * security improvement: SVG files imported through add-on image and file fields are sanitized, and skipped when they cannot be cleaned

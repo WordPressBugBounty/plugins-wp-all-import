@@ -86,7 +86,7 @@
                 <?php if (!empty($update_previous->options['is_selective_hashing'])): ?>
                 <p class="wpallimport-skipped-notice">
                     <?php /* translators: see placeholders in the string below */ ?>
-                    <b><span class="skipped_by_hash_records_count"></span></b> <?php echo wp_kses( sprintf(__('records were skipped because their data in <b>%s</b> hasn\'t changed.', 'wp-all-import'), esc_html((PMXI_Plugin::$session->source['type'] != 'url') ? basename(PMXI_Plugin::$session->source['path']) : PMXI_Plugin::$session->source['path'])), array('b' => array()) ); ?><br/><a href="<?php echo esc_url(add_query_arg(array('id' => $update_previous->id, 'page' => 'pmxi-admin-manage', 'action' => 'disable_skip_posts'), $this->baseUrl)); ?>"><?php esc_html_e('Run this import again without skipping records ›', 'wp-all-import'); ?></a>
+                    <b><span class="skipped_by_hash_records_count"></span></b> <?php echo wp_kses( sprintf(__('records were skipped because their data in <b>%s</b> hasn\'t changed.', 'wp-all-import'), esc_html((PMXI_Plugin::$session->source['type'] != 'url') ? basename(PMXI_Plugin::$session->source['path']) : PMXI_Plugin::$session->source['path'])), array('b' => array()) ); ?><br/><a href="<?php echo esc_url(wp_nonce_url(add_query_arg(array('id' => $update_previous->id, 'page' => 'pmxi-admin-manage', 'action' => 'disable_skip_posts'), $this->baseUrl), 'disable_skip_posts-' . $update_previous->id)); ?>"><?php esc_html_e('Run this import again without skipping records ›', 'wp-all-import'); ?></a>
                 </p>
                 <?php endif; ?>
             </div>

@@ -142,9 +142,7 @@ function pmxi_wp_ajax_test_images(){
 
 						$request = get_file_curl($url, $image_filepath);
 
-						$get_ctx = stream_context_create(array('http' => array('timeout' => 5)));
-
-						if ( (is_wp_error($request) or $request === false) and ! @file_put_contents($image_filepath, @file_get_contents($img, false, $get_ctx))) {
+						if ((is_wp_error($request) or $request === false) and ! pmxi_stream_download($url, $image_filepath)) {
 							/* translators: see placeholders in the string below */
 							$failed_msgs[] = (is_wp_error($request)) ? $request->get_error_message() : sprintf(__('File `%s` cannot be saved locally', 'wp-all-import'), esc_url($img));
 						} elseif( ! ($image_info = apply_filters('pmxi_getimagesize', @getimagesize($image_filepath), $image_filepath)) or ! in_array($image_info[2], wp_all_import_supported_image_types())) {

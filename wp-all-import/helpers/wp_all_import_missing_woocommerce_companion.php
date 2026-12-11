@@ -15,7 +15,7 @@ function wp_all_import_missing_woocommerce_companion_message( $post_type ) {
 	}
 	if ( 'shop_order' === $post_type && ! class_exists( 'PMWOI_Plugin' ) ) {
 		$message = function_exists( 'pmwoi_update_required_message' ) ? (string) pmwoi_update_required_message() : '';
-		return '' !== $message ? $message : __( 'WP All Import - WooCommerce Order Import Add-On must be installed and activated to import orders.', 'wp-all-import' );
+		return '' !== $message ? $message : __( 'WP All Import - Order Import for WooCommerce must be installed and activated to import orders.', 'wp-all-import' );
 	}
 	return '';
 }

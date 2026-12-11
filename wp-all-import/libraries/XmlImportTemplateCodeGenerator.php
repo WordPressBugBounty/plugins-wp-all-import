@@ -7,6 +7,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
  */
 
 require_once dirname(__FILE__) . '/XmlImportConfig.php';
+require_once dirname(__FILE__) . '/XmlImportException.php';
 require_once dirname(__FILE__) . '/ast/XmlImportAstSequence.php';
 require_once dirname(__FILE__) . '/ast/XmlImportAstText.php';
 require_once dirname(__FILE__) . '/ast/XmlImportAstPrint.php';
@@ -26,6 +27,18 @@ require_once dirname(__FILE__) . '/ast/XmlImportAstSpintax.php';
  */
 class XmlImportTemplateCodeGenerator
 {
+
+  /**
+   * Template files written during this request that have not been removed yet
+   *
+   * @var array
+   */
+  private static $generatedFiles = array();
+
+  /**
+   * @var bool
+   */
+  private static $isShutdownCleanupRegistered = false;
 
   /**
    * Top level statement sequence
@@ -117,11 +130,35 @@ class XmlImportTemplateCodeGenerator
     }
 
     file_put_contents($filename, $result);
+    self::trackGeneratedFile($filename);
     $sleep = apply_filters( 'wp_all_import_shard_delay', 0 );
     usleep($sleep);
 
     //@chmod($filename, 0666);
     return $filename;
+  }
+
+  /**
+   * Deletes every template file generated so far in this request
+   */
+  public static function removeGeneratedFiles()
+  {
+    foreach (self::$generatedFiles as $file) {
+      if (is_file($file)) {
+        wp_delete_file($file);
+      }
+    }
+    self::$generatedFiles = array();
+  }
+
+  private static function trackGeneratedFile($filename)
+  {
+    self::$generatedFiles[$filename] = $filename;
+    if ( ! self::$isShutdownCleanupRegistered) {
+      self::$isShutdownCleanupRegistered = true;
+      // Fatal errors and timeouts skip the per-chunk cleanup.
+      register_shutdown_function(array(__CLASS__, 'removeGeneratedFiles'));
+    }
   }
 
   /**
@@ -140,7 +177,8 @@ class XmlImportTemplateCodeGenerator
       $result .= $this->openPhpTag();
       foreach ($sequence->getVariableDefinitions() as $xpath)
       {        
-        $result .= PHP_EOL . str_replace('{{XML}}', $this->xmlStack[count($this->xmlStack) - 1], $xpath);
+        $at = strpos($xpath, '{{XML}}');
+        $result .= PHP_EOL . (false === $at ? $xpath : substr_replace($xpath, $this->xmlStack[count($this->xmlStack) - 1], $at, strlen('{{XML}}')));
       }
       $result .= PHP_EOL;
     }
@@ -308,11 +346,21 @@ class XmlImportTemplateCodeGenerator
     $result = '';
     $arguments = $math->getArguments();
     for($i = 0; $i < count($arguments); $i++)
-    {		
-      $result .= $this->generateForExpression($arguments[$i], true);      	  
+    {
+      if ($arguments[$i] instanceof XmlImportAstString)
+      {
+        // A quoted MATH argument is spliced into the code unquoted, so it may only hold operators, parentheses and numbers.
+        if ( ! preg_match('/^[\s0-9.+\-*\/%()]*$/', $arguments[$i]->getValue()))
+          throw new XmlImportException('MATH accepts only numbers, {xpath} values, functions and the operators + - * / % ( ) as quoted arguments');
+        $result .= $arguments[$i]->getValue();
+      }
+      else
+      {
+        $result .= $this->generateForExpression($arguments[$i], true);
+      }
     }
-    
-    return 'number_format('.str_replace("\"", "", $result).',2)';
+
+    return 'number_format('.$result.',2)';
   }
 
   /**

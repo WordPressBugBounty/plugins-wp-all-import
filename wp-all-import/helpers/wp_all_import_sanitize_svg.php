@@ -25,3 +25,25 @@ if(!function_exists('wp_all_import_sanitize_svg')) {
 		return $svg;
 	}
 }
+
+if ( ! function_exists( 'wp_all_import_sanitize_extracted_svgs' ) ) {
+	/**
+	 * Sanitizes the SVG files a PclZip extract() wrote, and deletes any that cannot be sanitized.
+	 *
+	 * @param array|int $extracted The list extract() returned
+	 * @return array|int The same list, with deleted files no longer marked ok
+	 */
+	function wp_all_import_sanitize_extracted_svgs( $extracted ) {
+		if ( ! is_array( $extracted ) ) {
+			return $extracted;
+		}
+		foreach ( $extracted as $i => $file ) {
+			if ( isset( $file['status'], $file['filename'] ) && 'ok' === $file['status'] && preg_match( '%\.svg$%i', $file['filename'] ) && false === wp_all_import_sanitize_svg( $file['filename'] ) ) {
+				wp_delete_file( $file['filename'] );
+				$extracted[ $i ]['status'] = 'filtered';
+			}
+		}
+
+		return $extracted;
+	}
+}

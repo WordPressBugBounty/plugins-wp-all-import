@@ -19,7 +19,7 @@ if (!function_exists('wp_all_import_get_url')) {
 
         $tmpname = wp_unique_filename($targetDir, ($type and strlen(basename($filePath)) < 30) ? basename($filePath) : (string) time());
 
-        $localPath = $targetDir . '/' . urldecode(sanitize_file_name($tmpname)) . ((!$type) ? '.tmp' : '');
+        $localPath = $targetDir . '/' . wp_all_import_safe_download_name(urldecode(sanitize_file_name($tmpname))) . ((!$type) ? '.tmp' : '');
 
         $is_valid = FALSE;
 
@@ -27,7 +27,7 @@ if (!function_exists('wp_all_import_get_url')) {
 
         if ( ! $is_curl_download_only ){
 
-            $file = ($contentEncoding == 'gzip') ? @fopen($filePath) : @fopen($filePath, "rb");
+            $file = preg_match('%^https?://%i', $filePath) ? pmxi_open_url($filePath, (int) ini_get('default_socket_timeout')) : false;
 
             if (is_resource($file)) {
 
@@ -85,7 +85,7 @@ if (!function_exists('wp_all_import_get_url')) {
 
             $request = get_file_curl($filePath, $localPath);
 
-            if ( ! is_wp_error($request) ) {
+            if ( ! is_wp_error($request) && false !== $request ) {
 
                 if ( ! $type ) {
                     if ($contentEncoding == 'gzip') {

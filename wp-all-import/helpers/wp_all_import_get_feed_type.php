@@ -16,12 +16,13 @@ if ( ! function_exists('wp_all_import_get_feed_type')){
 
 		}
 
-		$headers = @get_headers($url, 1);
+		$stream = pmxi_open_url($url, 10, $headers);
+		$stream and fclose($stream);
 
-        if (empty($headers)){
-            $response = wp_remote_get($url);
-            $headers = wp_remote_retrieve_headers( $response );
-        }
+		if ( ! $stream or empty($headers)) {
+			$response = pmxi_remote_get($url, array('method' => 'HEAD', 'timeout' => 10));
+			$headers  = is_wp_error($response) ? array() : wp_remote_retrieve_headers($response);
+		}
 
 		$extensions = array('gzip', 'gz', 'xml', 'csv', 'json', 'sql');	
 		$type = false;

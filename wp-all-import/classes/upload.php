@@ -83,7 +83,7 @@ if ( ! class_exists('PMXI_Upload')){
 				$allowed_extensions = wp_all_import_get_allowed_zip_extensions();
 
 				// Attempt to extract files with whitelist restrictions
-				$v_result_list = $archive->extract(WPAI_PCLZIP_OPT_PATH, $this->uploadsPath, WPAI_PCLZIP_OPT_REPLACE_NEWER, WPAI_PCLZIP_OPT_EXTRACT_DIR_RESTRICTION, $this->uploadsPath, WPAI_PCLZIP_OPT_EXTRACT_WHITELIST_RESTRICTIONS, $allowed_extensions);
+				$v_result_list = wp_all_import_sanitize_extracted_svgs( $archive->extract(WPAI_PCLZIP_OPT_PATH, $this->uploadsPath, WPAI_PCLZIP_OPT_REPLACE_NEWER, WPAI_PCLZIP_OPT_EXTRACT_DIR_RESTRICTION, $this->uploadsPath, WPAI_PCLZIP_OPT_EXTRACT_WHITELIST_RESTRICTIONS, $allowed_extensions) );
 
 			    if (empty($v_result_list) || !is_array($v_result_list) && $v_result_list < 1) {
 			    	$this->errors->add('form-validation', __('WP All Import couldn\'t find a file to import inside your ZIP.<br/><br/>Either the .ZIP file is broken, or doesn\'t contain a file with an extension of  XML, CSV, PSV, DAT, or TXT. <br/>Please attempt to unzip your .ZIP file on your computer to ensure it is a valid .ZIP file which can actually be unzipped, and that it contains a file which WP All Import can import.', 'wp-all-import'));
@@ -318,8 +318,6 @@ if ( ! class_exists('PMXI_Upload')){
 
 					$tmpname = $this->uploadsPath . '/' . wp_unique_filename($this->uploadsPath, md5(basename($this->file)) . '.zip');
 
-					@copy($this->file, $tmpname);
-
 					if (!file_exists($tmpname)) {
 						$request = get_file_curl($this->file, $tmpname);
 						if (is_wp_error($request)) $this->errors->add('form-validation', $request->get_error_message());
@@ -334,7 +332,7 @@ if ( ! class_exists('PMXI_Upload')){
 				$allowed_extensions = wp_all_import_get_allowed_zip_extensions();
 
 				// Attempt to extract files with whitelist restrictions
-					$v_result_list = $archive->extract(WPAI_PCLZIP_OPT_PATH, $this->uploadsPath, WPAI_PCLZIP_OPT_REPLACE_NEWER, WPAI_PCLZIP_OPT_EXTRACT_DIR_RESTRICTION, $this->uploadsPath, WPAI_PCLZIP_OPT_EXTRACT_WHITELIST_RESTRICTIONS, $allowed_extensions);
+					$v_result_list = wp_all_import_sanitize_extracted_svgs( $archive->extract(WPAI_PCLZIP_OPT_PATH, $this->uploadsPath, WPAI_PCLZIP_OPT_REPLACE_NEWER, WPAI_PCLZIP_OPT_EXTRACT_DIR_RESTRICTION, $this->uploadsPath, WPAI_PCLZIP_OPT_EXTRACT_WHITELIST_RESTRICTIONS, $allowed_extensions) );
 
 					if (empty($v_result_list) || !is_array($v_result_list) && $v_result_list < 1) {
 				    	$this->errors->add('form-validation', __('WP All Import couldn\'t find a file to import inside your ZIP.<br/><br/>Either the .ZIP file is broken, or doesn\'t contain a file with an extension of  XML, CSV, PSV, DAT, or TXT. <br/>Please attempt to unzip your .ZIP file on your computer to ensure it is a valid .ZIP file which can actually be unzipped, and that it contains a file which WP All Import can import.', 'wp-all-import'));
@@ -407,21 +405,15 @@ if ( ! class_exists('PMXI_Upload')){
 					);
 					// copy remote file in binary mode
 					$filePath = wp_all_import_get_url($this->file, $this->uploadsPath, 'csv');
-					if ( ! is_wp_error($filePath) ){
-						if ( ! file_exists($filePath)) {
-						    $this->errors->add('form-validation', __('WP All Import was not able to download your file.<br/><br/>Please make sure the URL to your file is valid.<br/>You can test this by pasting it into your browser.<br/>Other reasons for this error can include some server setting on your host restricting access to this particular URL or external URLs in general, or some setting on the server hosting the file you are trying to access preventing your server from accessing it.', 'wp-all-import'));
-						}
-						// Detect if file is very large
-						include_once(PMXI_Plugin::ROOT_DIR.'/libraries/XmlImportCsvParse.php');
-						$csv = $this->new_csv_parser( array( 'filename' => $filePath, 'targetDir' => $this->uploadsPath ) ); // create chunks
-						//wp_all_import_remove_source($filePath, false);
-						$csv_path = $filePath;
-						$filePath = $csv->xml_path;
-						$this->is_csv = $csv->is_csv;
-						$this->root_element = 'node';
-					}
-					else $this->errors->add('form-validation', $filePath->get_error_message());
-
+					if ( $this->download_failed($filePath) ) return $this->errors;
+					// Detect if file is very large
+					include_once(PMXI_Plugin::ROOT_DIR . '/libraries/XmlImportCsvParse.php');
+					$csv = $this->new_csv_parser( array( 'filename' => $filePath, 'targetDir' => $this->uploadsPath ) ); // create chunks
+					//wp_all_import_remove_source($filePath, false);
+					$csv_path = $filePath;
+					$filePath = $csv->xml_path;
+					$this->is_csv = $csv->is_csv;
+					$this->root_element = 'node';
 				} elseif ('json' == $feed_type or preg_match('%\W(json)$%i', trim($this->file))){
 
 					$source = array(
@@ -431,6 +423,7 @@ if ( ! class_exists('PMXI_Upload')){
 					);
 					// copy remote file in binary mode
 					$filePath = wp_all_import_get_url($this->file, $this->uploadsPath, 'json');
+					if ( $this->download_failed($filePath) ) return $this->errors;
 					$json_str = file_get_contents($filePath);
                     $json_str = str_replace("\xEF\xBB\xBF",'', $json_str);
                     $is_json = wp_all_import_is_json($json_str);
@@ -455,6 +448,7 @@ if ( ! class_exists('PMXI_Upload')){
 					);
 					// copy remote file in binary mode
 					$localSQLPath = wp_all_import_get_url($this->file, $this->uploadsPath, 'sql');
+					if ( $this->download_failed($localSQLPath) ) return $this->errors;
 					include_once( PMXI_Plugin::ROOT_DIR . '/libraries/XmlImportSQLParse.php' );
 					$this->file_format = 'sql';
 					$sql = new PMXI_SQLParser( $localSQLPath, $this->uploadsPath );
@@ -469,6 +463,7 @@ if ( ! class_exists('PMXI_Upload')){
 					);
 					// copy remote file in binary mode
 					$localXLSPath = wp_all_import_get_url($this->file, $this->uploadsPath, 'xls');
+					if ( $this->download_failed($localXLSPath) ) return $this->errors;
 					include_once( PMXI_Plugin::ROOT_DIR . '/libraries/XmlImportXLSParse.php' );
 					$filePath = $this->parse_xls( $localXLSPath );
 					wp_all_import_remove_source($localXLSPath, false);
@@ -484,7 +479,7 @@ if ( ! class_exists('PMXI_Upload')){
 						}
 					}
 
-					if ( ! is_wp_error($fileInfo) ){
+					if ( is_array($fileInfo) && ! $this->download_failed($fileInfo['localPath']) ){
 						$filePath = $fileInfo['localPath'];
 						if ( ! file_exists($filePath)) {
 						    $this->errors->add('form-validation', __('WP All Import was not able to download your file.<br/><br/>Please make sure the URL to your file is valid.<br/>You can test this by pasting it into your browser.<br/>Other reasons for this error can include some server setting on your host restricting access to this particular URL or external URLs in general, or some setting on the server hosting the file you are trying to access preventing your server from accessing it.', 'wp-all-import'));
@@ -538,7 +533,7 @@ if ( ! class_exists('PMXI_Upload')){
 								break;
 						}
 					}
-					else $this->errors->add('form-validation', $fileInfo->get_error_message());
+					elseif ( ! is_array($fileInfo) ) $this->download_failed($fileInfo);
 				}
 			}
 
@@ -569,6 +564,20 @@ if ( ! class_exists('PMXI_Upload')){
 				'post_type'     => (!empty($options)) ? $options['custom_type'] : false,
                 'taxonomy_type' => (!empty($options['taxonomy_type'])) ? $options['taxonomy_type'] : false,
 			) + $this->result_details();
+		}
+
+		protected function download_failed( $path ) {
+			if ( is_wp_error( $path ) ) {
+				$this->errors->add( 'form-validation', $path->get_error_message() );
+			} elseif ( is_string( $path ) && file_exists( $path ) ) {
+				return false;
+			} elseif ( pmxi_is_private_ip( $this->file ) ) {
+				$this->errors->add( 'form-validation', __( 'WP All Import was not able to download your file because its URL points to a private or local network address, which WP All Import does not download from. Download the file and upload it instead, or ask your developer to allow the host with the http_request_host_is_external filter.', 'wp-all-import' ) );
+			} else {
+				$this->errors->add( 'form-validation', __( 'WP All Import was not able to download your file.<br/><br/>Please make sure the URL to your file is valid.<br/>You can test this by pasting it into your browser.<br/>Other reasons for this error can include some server setting on your host restricting access to this particular URL or external URLs in general, or some setting on the server hosting the file you are trying to access preventing your server from accessing it.', 'wp-all-import' ) );
+			}
+
+			return true;
 		}
 
 		protected function keep_4byte_chars() {

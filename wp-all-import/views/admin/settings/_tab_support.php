@@ -7,6 +7,8 @@ if ( ! defined( 'ABSPATH' ) ) exit; // phpcs:disable WordPress.NamingConventions
 ?>
 <div class="wpallimport-content-section wpai-set__panel">
 
+    <?php PMXI_Telemetry::settings(); ?>
+
 	<?php wpai_settings_group(
 		__('Get help', 'wp-all-import'),
 		__('Support answers faster when a system report is attached. It saves a round trip asking for your versions and limits.', 'wp-all-import')

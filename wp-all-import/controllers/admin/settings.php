@@ -605,6 +605,8 @@ class PMXI_Admin_Settings extends PMXI_Controller_Admin {
 			$uploads['basedir'] . DIRECTORY_SEPARATOR . WP_ALL_IMPORT_UPLOADS_BASE_DIRECTORY . DIRECTORY_SEPARATOR . 'functions.php'
 		);
 		$this->data['uploads_basedir'] = $uploads['basedir'] . DIRECTORY_SEPARATOR . WP_ALL_IMPORT_UPLOADS_BASE_DIRECTORY;
+		// Asked afresh on the Files tab only, so a moved or fixed server shows there at once.
+		$this->data['folder_guard_rules'] = ( 'files' === $this->data['current_tab'] && 'exposed' === PMXI_Plugin::directory_guards_status( true ) ) ? PMXI_Plugin::directory_guards_nginx_rules() : '';
 
 		$this->data['addon_settings']    = $this->get_addon_settings($post);
 		// get_plugin_data() reads and parses every active plugin's header file. Only the
@@ -616,98 +618,6 @@ class PMXI_Admin_Settings extends PMXI_Controller_Admin {
 		$this->render();
 	}
 
-	/*
-	*
-	* Activate licenses for main plugin and all premium addons
-	*
-	*/
-	protected function activate_licenses() {
-
-		// listen for our activate button to be clicked
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing
-		if( isset( $_POST['pmxi_license_activate'] ) ) {
-
-			// retrieve the license from the database
-			$options = PMXI_Plugin::getInstance()->getOption();
-
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotValidated, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
-			foreach ($_POST['pmxi_license_activate'] as $class => $val) {						
-
-				if (!empty($options['licenses'][$class])){
-
-					$product_name = (method_exists($class, 'getEddName')) ? call_user_func(array($class, 'getEddName')) : false;
-
-					if ( $product_name !== false ){
-						// data to send in our API request
-						$api_params = array( 
-							'edd_action'=> 'activate_license', 
-							'license' 	=> $options['licenses'][$class], 
-							'item_name' => urlencode( $product_name ) // the name of our product in EDD
-						);								
-						
-						// Call the custom API.
-						$response = wp_remote_get( esc_url_raw(add_query_arg( $api_params, $options['info_api_url'] ), array( 'timeout' => 15, 'sslverify' => false ) ));
-
-						// make sure the response came back okay
-						if ( is_wp_error( $response ) )
-							continue;
-
-						// decode the license data
-						$license_data = json_decode( wp_remote_retrieve_body( $response ) );
-						
-						// $license_data->license will be either "active" or "inactive"
-
-						$options['statuses'][$class] = $license_data->license;
-						
-						PMXI_Plugin::getInstance()->updateOption($options);	
-					}
-				}
-
-			}				
-
-		}
-	}	
-
-	/*
-	*
-	* Check plugin's license
-	*
-	*/
-	public static function check_license($class) {
-
-		global $wp_version;
-
-		$options = PMXI_Plugin::getInstance()->getOption();	
-
-		if (!empty($options['licenses'][$class])){
-
-			$product_name = (method_exists($class, 'getEddName')) ? call_user_func(array($class, 'getEddName')) : false;
-
-			if ( $product_name !== false ){
-
-				$api_params = array( 
-					'edd_action' => 'check_license', 
-					'license' => $options['licenses'][$class], 
-					'item_name' => urlencode( $product_name ) 
-				);
-
-				// Call the custom API.
-				$response = wp_remote_get( esc_url_raw(add_query_arg( $api_params, $options['info_api_url'] ), array( 'timeout' => 15, 'sslverify' => false ) ));
-
-				if ( is_wp_error( $response ) )
-					return false;
-
-				$license_data = json_decode( wp_remote_retrieve_body( $response ) );
-
-				return $license_data->license;
-				
-			}
-		}
-
-		return false;
-
-	}
-	
 	public function cleanup(){
 
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended
@@ -724,16 +634,20 @@ class PMXI_Admin_Settings extends PMXI_Controller_Admin {
 
 		$cacheDir = PMXI_Plugin::ROOT_DIR . '/libraries/cache';
 
-		$files = array_diff(@scandir($dir), array('.','..'));
+		$guards = array('index.php', '.htaccess');
+
+		$files = array_diff(@scandir($dir), array_merge(array('.', '..'), $guards));
 
 		$cacheFiles = @scandir($cacheDir);
 		$cacheFiles = is_array($cacheFiles) ? @array_diff($cacheFiles, array('.','..')) : [];
 
 		$msg = __('Files not found', 'wp-all-import');
 
-		if ( count($files) or count($cacheFiles)){
+		$sweptTemplateFiles = \Wpai\WordPress\TemplateTempFiles::sweepAll();
 
-			wp_all_import_clear_directory( $dir );
+		if ( count($files) or count($cacheFiles) or $sweptTemplateFiles ){
+
+			wp_all_import_clear_directory( $dir, $guards );
 
 			wp_all_import_clear_directory( $cacheDir );		
 

@@ -14,10 +14,10 @@ if ( ! function_exists('wp_all_import_get_gz')){
 		$targetDir = ( ! $targetDir ) ? wp_all_import_secure_file($uploads['basedir'] . DIRECTORY_SEPARATOR . PMXI_Plugin::UPLOADS_DIRECTORY ) : $targetDir;
 
 		$tmpname = wp_unique_filename($targetDir, (strlen(basename($filename)) < 30) ? basename($filename) : time() );	
-		$localPath = $targetDir  .'/'. urldecode(sanitize_file_name($tmpname));
+		$localPath = $targetDir  .'/'. wp_all_import_safe_download_name(urldecode(sanitize_file_name($tmpname)));
 
 		$fp = @fopen($localPath, 'w');			
-	    $file = @gzopen($filename, 'rb', $use_include_path);
+	    $file = preg_match('%^(https?|ftps?)://%i', $filename) ? false : @gzopen($filename, 'rb', $use_include_path);
 
 	    if ($file) {
 	        $first_chunk = true;
@@ -34,8 +34,7 @@ if ( ! function_exists('wp_all_import_get_gz')){
 	    } 
 	    else{
 
-	    	$tmpname = wp_unique_filename($targetDir, (strlen(basename($filename)) < 30) ? basename($filename) : time() );	
-	    	$localGZpath = $targetDir  .'/'. urldecode(sanitize_file_name($tmpname));
+	    	$localGZpath = $targetDir  .'/'. wp_unique_filename($targetDir, basename($localPath));
 			$request = get_file_curl($filename, $localGZpath, false, true);				
 
 			if ( ! is_wp_error($request) ){
@@ -59,7 +58,12 @@ if ( ! function_exists('wp_all_import_get_gz')){
 			    @unlink($localGZpath);
 
 			}
-			else return $request;
+			else {
+				@fclose($fp);
+				@unlink($localPath);
+				@unlink($localGZpath);
+				return $request;
+			}
 
 	    }
 	    @fclose($fp);	    	    	    
@@ -67,8 +71,7 @@ if ( ! function_exists('wp_all_import_get_gz')){
 	    if (strpos($headers['Content-Disposition'], 'tar.gz') !== false && class_exists('PharData'))
 		{
 			rename($localPath, $localPath . '.tar');
-			$phar = new PharData($localPath . '.tar');
-			$phar->extractTo($targetDir);
+			wp_all_import_extract_tar($localPath . '.tar', $targetDir);
 			@unlink($localPath . '.tar');
 
 			$scanned_files = @scandir($targetDir);
@@ -96,5 +99,77 @@ if ( ! function_exists('wp_all_import_get_gz')){
 		}
 	   
 	    return array('type' => $type, 'localPath' => $localPath);
+	}
+}
+
+if ( ! function_exists('wp_all_import_extract_tar')){
+
+	// Writes only allowed data and image files; PharData::extractTo() would write every entry, .php included.
+	function wp_all_import_extract_tar($tarPath, $targetDir) {
+		$written = array();
+		try {
+			$phar = new PharData($tarPath);
+		} catch (Exception $e) {
+			return $written;
+		}
+
+		$allowed = array_map('strtolower', (array) wp_all_import_get_allowed_zip_extensions());
+		$data    = wp_all_import_get_data_file_extensions();
+		$root    = 'phar://' . wp_normalize_path((string) realpath($tarPath)) . '/';
+
+		foreach (new RecursiveIteratorIterator($phar) as $entry) {
+			if ( ! $entry->isFile() ) {
+				continue;
+			}
+			$name = wp_normalize_path($entry->getPathname());
+			$name = (0 === strpos($name, $root)) ? substr($name, strlen($root)) : $entry->getFilename();
+
+			$parts = array();
+			foreach (explode('/', $name) as $part) {
+				if ('' === $part || '.' === $part) {
+					continue;
+				}
+				if ('..' === $part || '.' === $part[0] || false !== strpos($part, "\0")) {
+					continue 2;
+				}
+				$parts[] = $part;
+			}
+			if (empty($parts)) {
+				continue;
+			}
+
+			// Checked before sanitizing, which would turn "x.php.xml" into "x.php_.xml".
+			$entryName = array_pop($parts);
+			if ( wp_all_import_has_executable_name($entryName) ) {
+				continue;
+			}
+			$fileName = sanitize_file_name($entryName);
+			$ext      = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
+			if ( ! in_array($ext, $allowed, true) || wp_all_import_has_executable_name($fileName) ) {
+				continue;
+			}
+			// WordPress refuses .xml, .json and .sql uploads, so only non-data entries go through its type check.
+			if ( ! in_array($ext, $data, true) && ! wp_all_import_is_safe_upload_filename($fileName) ) {
+				continue;
+			}
+
+			$dir = rtrim($targetDir, '/\\');
+			foreach ($parts as $part) {
+				$dir .= '/' . sanitize_file_name($part);
+			}
+			if ( ! wp_mkdir_p($dir) ) {
+				continue;
+			}
+
+			$contents = @file_get_contents($entry->getPathname());
+			if (false !== $contents && 'svg' === strtolower(pathinfo($fileName, PATHINFO_EXTENSION))) {
+				$contents = wp_all_import_sanitize_svg($contents, false);
+			}
+			if (false !== $contents && false !== @file_put_contents($dir . '/' . $fileName, $contents)) {
+				$written[] = $dir . '/' . $fileName;
+			}
+		}
+
+		return $written;
 	}
 }

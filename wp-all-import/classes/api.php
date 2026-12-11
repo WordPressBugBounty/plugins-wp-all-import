@@ -519,11 +519,14 @@ class PMXI_API
 			/* translators: 1: image path, 2: uploads folder path */
 			$logger and call_user_func($logger, sprintf(__('- Searching for existing image `%1$s` in `%2$s` folder', 'wp-all-import'), $wpai_image_path, $wpai_uploads));
 
-			if ( @file_exists($wpai_image_path) and @copy( $wpai_image_path, $image_filepath )){
+			$wpai_image_path = wp_all_import_is_safe_upload_filename($image_filepath) ? wp_all_import_files_dir_path($url) : false;
+
+			if ( $wpai_image_path and @copy( $wpai_image_path, $image_filepath )){
 				$download_image = false;		
 				// Validate import attachments.
 				if ($file_type == 'files') {
-					if ( ! $wp_filetype = wp_check_filetype(basename($image_filepath), null )) {
+					$wp_filetype = wp_check_filetype(basename($image_filepath), null);
+					if ( ! wp_all_import_is_safe_upload_filename($image_filepath) ) {
 						/* translators: see placeholders in the string below */
 						$logger and call_user_func($logger, sprintf(__('- <b>WARNING</b>: Can\'t detect attachment file type %s', 'wp-all-import'), trim($image_filepath)));
 						wp_delete_file($image_filepath);
@@ -559,14 +562,14 @@ class PMXI_API
 				$logger and call_user_func($logger, sprintf(__('- Downloading file from `%s`', 'wp-all-import'), $url));
 			}
 
-            if ( ! preg_match('%^(http|ftp)s?://%i', $url) ) {
+            if ( ! preg_match('%^(http|ftp)s?://%i', $url) || ! wp_all_import_is_safe_upload_filename($image_filepath) ) {
                 $logger and call_user_func($logger, /* translators: 1: source URL, 2: local destination path */ sprintf(__('- <b>WARNING</b>: File %1$s cannot be saved locally as %2$s', 'wp-all-import'), $url, $image_filepath));
                 return false;
             }
 
 			$request = get_file_curl($url, $image_filepath);
 
-			if ( (is_wp_error($request) or $request === false) and ! @file_put_contents($image_filepath, @file_get_contents($url))) {
+			if ( (is_wp_error($request) or $request === false) and ! pmxi_stream_download($url, $image_filepath, (int) ini_get('default_socket_timeout')) ) {
 				wp_delete_file($image_filepath); // delete file since failed upload may result in empty file created
 			} else {
 					
@@ -590,7 +593,7 @@ class PMXI_API
 				
 				$request = get_file_curl($url, $image_filepath);
 
-				if ( (is_wp_error($request) or $request === false) and ! @file_put_contents($image_filepath, @file_get_contents($url))) {
+				if ( is_wp_error($request) or $request === false ) {
 					$logger and call_user_func($logger, /* translators: 1: source URL, 2: local destination path */ sprintf(__('- <b>WARNING</b>: File %1$s cannot be saved locally as %2$s', 'wp-all-import'), $url, $image_filepath));
 					wp_delete_file($image_filepath); // delete file since failed upload may result in empty file created
 				} else {
@@ -607,7 +610,8 @@ class PMXI_API
 						}
 					}
 					elseif ($file_type == 'files') {
-						if ( ! $wp_filetype = wp_check_filetype(basename($image_filepath), null )) {
+						$wp_filetype = wp_check_filetype(basename($image_filepath), null);
+						if ( ! wp_all_import_is_safe_upload_filename($image_filepath) ) {
 							/* translators: see placeholders in the string below */
 							$logger and call_user_func($logger, sprintf(__('- <b>WARNING</b>: Can\'t detect attachment file type %s', 'wp-all-import'), trim($url)));
 							wp_delete_file($image_filepath);
